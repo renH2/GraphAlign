@@ -276,23 +276,8 @@ def train(epoch):
     loss.backward()
     optimizer.step()
 
-best_source_acc = 0.0
-best_target_acc = 0.0
-best_epoch = 0.0
-source_acc = []
-target_acc = []
-
-for epoch in range(1, epochs):
+for epoch in range(1, epochs + 1):
     train(epoch)
-    source_correct = test(source_data, "source", source_data.test_mask)
-    source_acc.append(source_correct)
-    target_correct = test(target_data, "target")
-    target_acc.append(target_correct)
-    print("Epoch: {}, source_acc: {}, target_acc: {}".format(epoch, source_correct, target_correct))
-    if target_correct > best_target_acc:
-        best_target_acc = target_correct
-        best_source_acc = source_correct
-        best_epoch = epoch
 
 # 度中心性
 # dc1 = nx.degree_centrality(source_G)
@@ -319,8 +304,6 @@ print("=============================================================")
 # dis_clo_cen = wasserstein_distance(list(cc1.values()),list(cc2.values()))
 # dis_ec_cen = wasserstein_distance(list(ec1.values()),list(ec2.values()))
 
-# line = "{} - Epoch: {}, best_source_acc: {}, best_target_acc: {}, ratio: {}, dis_distan: {}, dis_af: {}, dis_clu_af: {}, dis_deg_cen:{}, dis_bet_cen:{}, dis_clo_cen:{}"\
-#     .format(id, best_epoch, best_source_acc, best_target_acc,args.aug_ratio1,(dis_af-dis_be),dis_af,dis_clu_af,dis_deg_cen,dis_bet_cen,dis_clo_cen)
 def laplacian_matrix(graph):
   # 求邻接矩阵
   A = np.array(nx.adjacency_matrix(graph).todense())
@@ -344,10 +327,4 @@ target_L = laplacian_matrix(target_G)
 dis_af = wasserstein_distance(eva_L_sour,eva_L_tar)
 print(dis_af)
 # dis_dis = dis_bf - dis_af
-line = "best_source_acc: {}, best_target_acc: {},ratio: {},dis_L_af: {}".format(best_source_acc,best_target_acc,args.aug_ratio1,dis_af)
-
-print(line)
 print("=============================================================")
-# visualization(source_acc,target_acc,args.aug_ratio1,'line')
-
-

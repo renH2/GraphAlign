@@ -109,10 +109,6 @@ class MyGenerator:
         self.optimizer_feat = torch.optim.Adam([self.feat_syn], lr=args.lr_feat)
         self.optimizer_pge = torch.optim.Adam(self.pge.parameters(), lr=args.lr_adj)
 
-        self.max_performance = None
-        self.max_adj_syn = None
-        self.max_feat_syn = None
-        self.max_labels_syn = None
         print('adj_syn:', (n, n), 'feat_syn:', self.feat_syn.shape)
 
     def reset_parameters(self):
@@ -140,63 +136,23 @@ class MyGenerator:
         return labels_syn
 
 
-    def test_with_train(self, iteration, verbose=True):
-        res = []
-        args = self.args
-        data, device = self.data, self.device
-        feat_syn, pge, labels_syn = self.feat_syn.detach(), \
-            self.pge, self.labels_syn
-        dropout = 0.5 if self.args.dataset in ['reddit'] else 0
-        if args.source == "cora":
-            model = GCN(nfeat=data.feat_train.shape[1], nhid=256, dropout=0.3, weight_decay=2e-2, nlayers=2,
-                        nclass=data.nclass, device=device).to(device)
-        elif args.version == "old":
-            model = GCN(nfeat=data.feat_train.shape[1], nhid=args.hidden, dropout=0.2, weight_decay=5e-3, nlayers=5,
-                        nclass=data.nclass, device=device, lr=0.001, plot=args.plot).to(device)
-        else:
-            model = GCN(nfeat=data.feat_train.shape[1], nhid=self.args.hidden, dropout=dropout,
-                        weight_decay=5e-4, nlayers=2,nclass=data.nclass, device=device).to(device)
-        adj_syn = pge.inference(feat_syn)
-        args = self.args
-        noval = True
-        model.fit_with_train(feat_syn, adj_syn, labels_syn, data, train_iters=600, normalize=True, verbose=False,
-                             noval=noval)
-        model.eval()
-        labels_test = torch.LongTensor(data.labels_test).cuda()
-        output = model.predict(data.feat_test, data.adj_test)
-        loss_test = F.nll_loss(output, labels_test)
-        acc_test = utils.accuracy(output, labels_test)
-
-        res.append(acc_test.item())
-        print("Test set results:", "loss= {:.4f}".format(loss_test.item()), "accuracy= {:.4f}".format(acc_test.item()))
-        if self.max_performance is None or self.max_performance < acc_test.item():
-            self.max_performance = acc_test.item()
-            self.max_adj_syn = adj_syn
-            self.max_feat_syn = feat_syn
-            self.max_labels_syn = labels_syn
-        return res, loss_test.item(), acc_test.item()
-
     def save(self):
         args = self.args
-        if not os.path.exists(f'./{args.savefile}'):
-            os.makedirs(f'./{args.savefile}')
-            print(f"Directory '{args.savefile}' created.")
-        print("Performance:",self.max_performance)
-        torch.save(self.max_adj_syn,
-                   f'./{args.savefile}/adj_{args.source}_{args.target}_{args.reduction_rate}_{args.seed}_{self.max_performance:.4f}.pt')
-        torch.save(self.max_feat_syn,
-                   f'./{args.savefile}/feat_{args.source}_{args.target}_{args.reduction_rate}_{args.seed}_{self.max_performance:.4f}.pt')
-        torch.save(self.max_labels_syn,
-                   f'./{args.savefile}/labels_{args.source}_{args.target}_{args.reduction_rate}_{args.seed}_{self.max_performance:.4f}.pt')
+        os.makedirs(args.savefile, exist_ok=True)
+        feat_syn = self.feat_syn.detach()
+        adj_syn = self.pge.inference(feat_syn)
+        suffix = f'{args.source}_{args.target}_{args.reduction_rate}_{args.seed}_epoch{args.epochs}.pt'
+        for name, tensor in (('adj', adj_syn), ('feat', feat_syn), ('labels', self.labels_syn)):
+            torch.save(tensor, os.path.join(args.savefile, f'{name}_{suffix}'))
 
     def train(self, method=None, verbose=True):
         args = self.args
         data = self.data
         feat_syn, pge, labels_syn = self.feat_syn, self.pge, self.labels_syn
-        features, adj, labels, adj_full, feat_full, labels_full = data.feat_train, data.adj_train, data.labels_train, data.adj_full, data.feat_full, data.labels_full
+        features, adj, labels, adj_full, feat_full = data.feat_train, data.adj_train, data.labels_train, data.adj_full, data.feat_full
         syn_class_indices = self.syn_class_indices
         features, adj, labels = utils.to_tensor(features, adj, labels, device=self.device)
-        features_full, adj_full, labels_full = utils.to_tensor(feat_full, adj_full, labels_full, device=self.device)
+        features_full, adj_full = utils.to_tensor(feat_full, adj_full, device=self.device)
 
         feat_sub, _ = self.get_sub_adj_feat(features, args.init_method)
         self.feat_syn.data.copy_(feat_sub)
@@ -216,8 +172,7 @@ class MyGenerator:
         #                         sparse_sizes=adj_full.size()).t()
 
         outer_loop, inner_loop = get_loops(args)
-        loss_list, acc_list = [], []
-        for it in range(args.epochs + 1):
+        for it in range(args.epochs):
             if args.sgc == 1:
                 model = SGC(nfeat=data.feat_train.shape[1], nhid=args.hidden, nclass=data.nclass, dropout=args.dropout,
                             nlayers=args.nlayers, with_bn=False, device=self.device).to(self.device)
@@ -355,13 +310,8 @@ class MyGenerator:
                         loss_infonce.backward()
                         optimizer_model1.step()
 
-            if verbose and it % 5 == 0:
-                _, loss, acc = self.test_with_train(it)
-                loss_list.append(loss)
-                acc_list.append(acc)
-
-            if it % 10 == 0:
-                print('Epoch {}, time gap: {:.4f}'.format(it, time.time() - t1))
+            if verbose and ((it + 1) % 10 == 0 or it + 1 == args.epochs):
+                print('Epoch {}, time gap: {:.4f}'.format(it + 1, time.time() - t1))
 
     def ppr(self, adj, alpha=0.15, normalization="symmetric"):
         if sp.issparse(adj):
